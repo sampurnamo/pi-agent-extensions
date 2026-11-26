@@ -1,0 +1,73 @@
+name: Sync idle fold fork
+
+on:
+  schedule:
+    - cron: "37 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-idle-fold
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'sampurnamo/pi-agent-extensions' && github.ref == 'refs/heads/idle-fold'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      upstream: ${{ steps.merge.outputs.upstream }}
+      tree: ${{ steps.merge.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        shell: bash
+        run: |
+          git fetch --no-tags https://github.com/5aaee9/pi-agent-extensions.git main
+          upstream=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            exit 0
+          fi
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            merge --no-edit "$upstream"
+          {
+            echo "upstream=$upstream"
+            echo "tree=$(git rev-parse HEAD^{tree})"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        if: steps.merge.outputs.upstream != ''
+        with:
+          node-version: "24"
+      - if: steps.merge.outputs.upstream != ''
+        run: npm ci --no-audit --no-fund
+      - if: steps.merge.outputs.upstream != ''
+        run: npm run check --workspace @indexyz/pi-idle-compression
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.upstream != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Publish only the verified tree
+        shell: bash
+        env:
+          UPSTREAM: ${{ needs.verify.outputs.upstream }}
+          VERIFIED_TREE: ${{ needs.verify.outputs.tree }}
+        run: |
+          [[ "$UPSTREAM" =~ ^[0-9a-f]{40}$ && "$VERIFIED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags https://github.com/5aaee9/pi-agent-extensions.git "$UPSTREAM"
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            merge --no-edit "$UPSTREAM"
+          test "$(git rev-parse HEAD^{tree})" = "$VERIFIED_TREE"
+          git push origin HEAD:refs/heads/idle-fold

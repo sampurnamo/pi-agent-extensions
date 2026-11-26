@@ -25,30 +25,31 @@ function messages(real: RealSession, type: "info" | "warning" | "error"): string
   return real.notifications.filter((entry) => entry.type === type).map((entry) => entry.message);
 }
 
-describe("idle compaction", () => {
-  it("compacts once after the idle time and not again while still idle", async () => {
+const foldFixture = fileURLToPath(new URL("./fixtures/fold.ts", import.meta.url));
+const startWithFold = (...preceding: string[]) =>
+  plane.startSession(100_000, [...preceding, foldFixture]);
+const folds = (real: RealSession) =>
+  messages(real, "info").filter((text) => text.startsWith("Fold dispatched:"));
+
+describe("idle folding", () => {
+  it("dispatches bare /fold once without compaction or an extra model turn", async () => {
     await plane.writeGlobalSettings(idle(QUICK));
-    const real = await plane.startSession();
+    const real = await startWithFold();
     await real.turn();
-    expect(real.compactions()).toHaveLength(0);
+    expect(folds(real)).toHaveLength(0);
 
-    await until(() => real.compactions().length === 1);
-    await until(() =>
-      messages(real, "info").some((text) => text.startsWith("Idle compaction completed")),
-    );
-    expect(messages(real, "info")[0]).toMatch(/^Idle for \d+s: compacting context/);
-    expect(plane.server.summaryRequests()).toBeGreaterThan(0);
-    expect(real.statuses.get("idle-compression")).toBeUndefined();
-
-    const summaries = plane.server.summaryRequests();
+    await until(() => folds(real).length === 1);
+    expect(folds(real)).toEqual(["Fold dispatched: "]);
     await sleep(QUICK_MS * 4);
-    expect(real.compactions()).toHaveLength(1);
-    expect(plane.server.summaryRequests()).toBe(summaries);
+    expect(folds(real)).toHaveLength(1);
+    expect(real.compactions()).toHaveLength(0);
+    expect(plane.server.summaryRequests()).toBe(0);
+    expect(plane.server.turnRequests()).toBe(1);
   });
 
   it("restarts the idle time when a new run begins before it elapses", async () => {
     await plane.writeGlobalSettings(idle(QUICK));
-    const real = await plane.startSession();
+    const real = await startWithFold();
     await real.turn();
 
     // A new prompt arrives before the idle time ends; its reply is held well past it.
@@ -56,18 +57,18 @@ describe("idle compaction", () => {
     const running = real.turn("again");
     await plane.server.waitForRequests(2);
     await sleep(QUICK_MS * 3);
-    expect(real.compactions()).toHaveLength(0);
+    expect(folds(real)).toHaveLength(0);
     expect(plane.server.summaryRequests()).toBe(0);
 
     release();
     await running;
     // The settled second run starts a fresh idle period.
-    await until(() => real.compactions().length === 1);
+    await until(() => folds(real).length === 1);
   });
 
   it("ends the idle period when manual compaction fails and arms after later work", async () => {
     await plane.writeGlobalSettings({ ...idle(0.01), retry: { enabled: false } });
-    const real = await plane.startSession();
+    const real = await startWithFold();
     await real.turn();
     plane.server.failNextSummary = true;
 
@@ -80,13 +81,13 @@ describe("idle compaction", () => {
 
     await plane.writeGlobalSettings(idle(QUICK));
     await real.turn("new work after the failed compaction");
-    await until(() => real.compactions().length === 1);
-    expect(plane.server.summaryRequests()).toBe(2);
+    await until(() => folds(real).length === 1);
+    expect(plane.server.summaryRequests()).toBe(1);
   });
 
   it("ends the idle period when manual compaction is cancelled", async () => {
     await plane.writeGlobalSettings(idle(0.01));
-    const real = await plane.startSession();
+    const real = await startWithFold();
     await real.turn();
 
     const release = plane.server.hold();
@@ -109,9 +110,9 @@ describe("idle compaction", () => {
 
   it("ends the idle period when an earlier extension cancels compaction", async () => {
     await plane.writeGlobalSettings(idle(0.01));
-    const real = await plane.startSession(100_000, [
+    const real = await startWithFold(
       fileURLToPath(new URL("./fixtures/cancel-first-compaction.ts", import.meta.url)),
-    ]);
+    );
     await real.turn();
 
     await expect(real.session.compact()).rejects.toThrow("Compaction cancelled");
@@ -121,28 +122,26 @@ describe("idle compaction", () => {
     expect(messages(real, "info")).toEqual([]);
   });
 
-  it("releases the timer on shutdown so a reload never compacts twice", async () => {
+  it("releases the timer on shutdown so a reload never folds twice", async () => {
     await plane.writeGlobalSettings(idle(QUICK));
-    const real = await plane.startSession();
+    const real = await startWithFold();
     await real.turn();
     // The old instance's timer is pending; reload shuts it down and arms a new one.
     await real.reload();
-    await until(() => real.compactions().length === 1);
+    await until(() => folds(real).length === 1);
     await sleep(QUICK_MS * 4);
-    expect(real.compactions()).toHaveLength(1);
+    expect(folds(real)).toHaveLength(1);
   });
 
-  it("reports a failed compaction and leaves the context intact", async () => {
-    // Without Pi's summary retry the one local failure is final.
-    await plane.writeGlobalSettings({ ...idle(QUICK), retry: { enabled: false } });
+  it("warns without compacting or sending a model prompt when /fold is unavailable", async () => {
+    await plane.writeGlobalSettings(idle(QUICK));
     const real = await plane.startSession();
     await real.turn();
-    plane.server.failNextSummary = true;
-
     await until(() => messages(real, "warning").length === 1);
-    expect(messages(real, "warning")[0]).toMatch(/^Idle compaction failed: /);
+    expect(messages(real, "warning")[0]).toMatch(/^Idle fold skipped: /);
     expect(real.compactions()).toHaveLength(0);
-    expect(real.statuses.get("idle-compression")).toBeUndefined();
+    expect(plane.server.summaryRequests()).toBe(0);
+    expect(plane.server.turnRequests()).toBe(1);
   });
 });
 
@@ -154,7 +153,7 @@ describe("layered settings", () => {
         models: { "probe/compact-model": { idleMinutes: QUICK } },
       }),
     );
-    const real = await plane.startSession();
+    const real = await startWithFold();
     const other = real.session.modelRuntime.getModel("probe", "other-model");
     if (!other) throw new Error("The test models.json is missing probe/other-model");
 
@@ -169,22 +168,22 @@ describe("layered settings", () => {
     const model = real.session.modelRuntime.getModel("probe", "compact-model");
     if (!model) throw new Error("The test models.json is missing probe/compact-model");
     await real.session.setModel(model);
-    await until(() => real.compactions().length === 1);
+    await until(() => folds(real).length === 1);
   });
 
-  it("is disabled for one model while others still compact", async () => {
+  it("is disabled for one model while others still fold", async () => {
     await plane.writeGlobalSettings(
       idle(QUICK, { models: { "probe/compact-model": { enabled: false } } }),
     );
-    const real = await plane.startSession();
+    const real = await startWithFold();
     await real.turn();
     await sleep(QUICK_MS * 3);
-    expect(real.compactions()).toHaveLength(0);
+    expect(folds(real)).toHaveLength(0);
 
     const other = real.session.modelRuntime.getModel("probe", "other-model");
     if (!other) throw new Error("The test models.json is missing probe/other-model");
     await real.session.setModel(other);
-    await until(() => real.compactions().length === 1);
+    await until(() => folds(real).length === 1);
   });
 
   it("reports an invalid setting and arms nothing", async () => {
@@ -205,14 +204,14 @@ describe("/idle-compression", () => {
     const real = await plane.startSession();
     await real.command();
     expect(real.notifications.at(-1)).toEqual({
-      message: "probe/compact-model: compact after 10m idle. No idle period armed.",
+      message: "probe/compact-model: fold after 10m idle. No idle period armed.",
       type: "info",
     });
 
     await real.turn();
     await real.command();
     expect(real.notifications.at(-1)?.message).toMatch(
-      /^probe\/compact-model: compact after 10m idle\. Compacts in (10m|9m \d+s) without input\.$/,
+      /^probe\/compact-model: fold after 10m idle\. Folds in (10m|9m \d+s) without input\.$/,
     );
     // The command is not input: it neither cancels nor starts compaction.
     expect(real.compactions()).toHaveLength(0);

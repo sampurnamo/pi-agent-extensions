@@ -11,8 +11,6 @@ import {
   type IdleSettings,
 } from "./settings.ts";
 
-const STATUS_KEY = "idle-compression";
-
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -51,30 +49,21 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
     timer = undefined;
     deadline = undefined;
     if (armed !== generation || shutdown) return;
-    // One compaction per idle period: the next one starts at the next settle.
+    // One fold per idle period: the next one starts at the next settle.
     idleSince = undefined;
-    // ctx.compact() aborts a running agent first; idle compaction must never
-    // interrupt work or race a queued prompt.
+    // Idle folding must never interrupt work or race a queued prompt.
     if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
     if (ctx.sessionManager.getBranch().at(-1)?.type === "compaction") return;
     // Pi reports a compacted context as unmeasured until the next reply.
     if (ctx.getContextUsage()?.tokens === null) return;
+    // Without an extension command, sendUserMessage could start a model turn.
+    if (!pi.getCommands().some(({ name, source }) => name === "fold" && source === "extension")) {
+      ctx.ui.notify("Idle fold skipped: pi-fold's /fold command is unavailable.", "warning");
+      return;
+    }
     const idle = formatDuration(settings.idleMinutes * 60_000);
-    ctx.ui.notify(`Idle for ${idle}: compacting context…`, "info");
-    ctx.ui.setStatus(STATUS_KEY, "Idle compaction…");
-    const finish = (text: string, type: "info" | "warning"): void => {
-      if (shutdown) return;
-      try {
-        ctx.ui.setStatus(STATUS_KEY, undefined);
-        ctx.ui.notify(text, type);
-      } catch (error) {
-        console.warn(`[idle-compression] ${text} (not shown: ${message(error)})`);
-      }
-    };
-    ctx.compact({
-      onComplete: () => finish(`Idle compaction completed after ${idle} without input.`, "info"),
-      onError: (error) => finish(`Idle compaction failed: ${error.message}`, "warning"),
-    });
+    ctx.ui.notify(`Idle for ${idle}: running /fold…`, "info");
+    pi.sendUserMessage("/fold", { expandPromptTemplates: true });
   };
 
   const arm = async (ctx: ExtensionContext, since: number): Promise<void> => {
@@ -102,7 +91,7 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
           // A timer callback has no caller to report to; a throw here would be an
           // uncaught exception. The usual cause is a context made stale by a
           // runtime torn down without session_shutdown.
-          console.warn(`[idle-compression] Idle compaction skipped: ${message(error)}`);
+          console.warn(`[idle-compression] Idle fold skipped: ${message(error)}`);
         }
       },
       Math.max(0, at - Date.now()),
@@ -152,7 +141,7 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("idle-compression", {
-    description: "Show idle compaction settings and the time left before it runs",
+    description: "Show idle fold settings and the time left before it runs",
     handler: async (_args, ctx) => {
       const model = ctx.model;
       if (!model) {
@@ -176,8 +165,8 @@ export default function piIdleCompression(pi: ExtensionAPI): void {
       const state =
         deadline === undefined
           ? "No idle period armed."
-          : `Compacts in ${formatDuration(deadline - Date.now())} without input.`;
-      ctx.ui.notify(`${key}: compact after ${idle} idle. ${state}`, "info");
+          : `Folds in ${formatDuration(deadline - Date.now())} without input.`;
+      ctx.ui.notify(`${key}: fold after ${idle} idle. ${state}`, "info");
     },
   });
 }
