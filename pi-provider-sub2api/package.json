@@ -1,6 +1,6 @@
 {
   "name": "@indexyz/pi-provider-sub2api",
-  "version": "0.7.2",
+  "version": "0.8.1",
   "description": "A pi provider extension for Sub2API-compatible relays with model discovery and quota reporting",
   "keywords": [
     "llm",
@@ -58,9 +58,9 @@
     "prepack": "npm run check"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@earendil-works/pi-tui": "1.6.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"

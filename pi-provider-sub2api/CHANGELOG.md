@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.1
+
+### Patch Changes
+
+- Add `--fast` and `--ultrafast` startup flags for the initial Sub2API model.
+
+## 0.8.0
+
+### Minor Changes
+
+- **Breaking:** Requires Pi 1.6.1 or newer. Codex now replays saved native compaction checkpoints when the reasoning effort changes and preserves the selected effort on subsequent turns.
+
 ## 0.7.2
 
 ### Patch Changes

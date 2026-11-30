@@ -1,6 +1,6 @@
 {
   "name": "@indexyz/pi-custom-provider",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "A generic pi provider extension for OpenAI-compatible, Anthropic-compatible, OpenAI Responses, and Ollama chat endpoints",
   "keywords": [
     "anthropic",
@@ -49,8 +49,8 @@
     "prepack": "npm run check"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
